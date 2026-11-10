@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -33,6 +34,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 "dndl-app: status item frame=%@ occluded=%@",
                 NSStringFromRect(window.frame),
                 window.occlusionState.contains(.visible) ? "no" : "YES (menu bar full / notch?)")
+            if !window.occlusionState.contains(.visible) {
+                NSApplication.shared.activate(ignoringOtherApps: true)
+                let alert = NSAlert()
+                alert.messageText = "The D&D Listener icon is hidden"
+                alert.informativeText =
+                    "Your menu bar is full, so macOS placed the dice icon in a spot it can't draw "
+                    + "(usually behind the notch). Free some space by holding ⌘ and dragging a "
+                    + "menu bar icon you don't need off the bar — the dice will slide into view."
+                alert.runModal()
+            }
         }
     }
 }
@@ -85,6 +96,19 @@ struct MenuPanel: View {
                     Text(started, style: .timer).monospacedDigit()
                     Spacer()
                 }
+                TimelineView(.periodic(from: .now, by: 0.15)) { _ in
+                    ProgressView(value: Double(state.inputLevel))
+                        .tint(state.inputLevel > 0.02 ? .green : .secondary)
+                        .controlSize(.small)
+                }
+                Button {
+                    state.dropBookmark()
+                } label: {
+                    Label(
+                        state.bookmarkCount > 0 ? "Mark moment (\(state.bookmarkCount))" : "Mark moment",
+                        systemImage: "bookmark.fill")
+                }
+                .keyboardShortcut("m")
                 Button("Stop recording") { state.stopRecording() }
                     .keyboardShortcut(.defaultAction)
 
@@ -121,6 +145,8 @@ struct MenuPanel: View {
 
             Divider()
 
+            LaunchAtLoginToggle()
+
             Button("Quit D&D Listener") { NSApplication.shared.terminate(nil) }
         }
         .buttonStyle(.plain)
@@ -133,5 +159,31 @@ struct MenuPanel: View {
         NSApplication.shared.setActivationPolicy(.regular)
         openWindow(id: id)
         NSApplication.shared.activate(ignoringOtherApps: true)
+    }
+}
+
+struct LaunchAtLoginToggle: View {
+    @State private var enabled = SMAppService.mainApp.status == .enabled
+    @State private var error: String?
+
+    var body: some View {
+        Toggle("Start at login", isOn: $enabled)
+            .toggleStyle(.checkbox)
+            .onChange(of: enabled) { _, on in
+                do {
+                    if on {
+                        try SMAppService.mainApp.register()
+                    } else {
+                        try SMAppService.mainApp.unregister()
+                    }
+                    error = nil
+                } catch {
+                    self.error = error.localizedDescription
+                    enabled = SMAppService.mainApp.status == .enabled
+                }
+            }
+        if let error {
+            Text(error).font(.caption2).foregroundStyle(.secondary)
+        }
     }
 }
