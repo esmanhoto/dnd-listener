@@ -68,6 +68,7 @@ public enum AttributionRepair {
     public static func repair(
         transcript: Transcript,
         client: OllamaClient,
+        context: CampaignContext? = CampaignContext.load(),
         maxChunkCharacters: Int = 16_000,
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> Transcript {
@@ -78,9 +79,12 @@ public enum AttributionRepair {
             "[\(index)] \(names[segment.speaker] ?? segment.speaker): \(segment.text)"
         }
 
-        let roster = transcript.speakers
+        var roster = transcript.speakers
             .map { "\($0.displayName)\($0.attribution == .dmFallback ? " (DM, doing a voice)" : "")" }
             .joined(separator: ", ")
+        if let map = context?.characterMapDescription, !map.isEmpty {
+            roster += ".\nGround-truth player-character mapping (use this instead of inferring): \(map)"
+        }
 
         var chunks: [[String]] = [[]]
         var currentCount = 0

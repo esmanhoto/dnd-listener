@@ -19,12 +19,15 @@ public struct SessionDigest: Codable, Sendable {
         public var name: String
         public var description: String?
         public var evidence: String?
+        /// Set when a campaign context was supplied: whether the name matched the roster.
+        public var known: Bool?
     }
 
     public struct Location: Codable, Sendable {
         public var name: String
         public var description: String?
         public var evidence: String?
+        public var known: Bool?
     }
 
     public struct PlotThread: Codable, Sendable {

@@ -23,6 +23,7 @@ public enum DigestGenerator {
     public static func generate(
         transcript: Transcript,
         client: OllamaClient,
+        context: CampaignContext? = CampaignContext.load(),
         maxChunkCharacters: Int = 16_000,
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> SessionDigest {
@@ -34,11 +35,20 @@ public enum DigestGenerator {
         let decoder = JSONDecoder()
         var extractions: [ChunkExtraction] = []
         var discardedDuringExtraction: [String] = []
+        var rosterPreamble = ""
+        if let roster = context?.rosterDescription, !roster.isEmpty {
+            rosterPreamble = """
+                Campaign roster — when the transcript refers to one of these (even misspelled \
+                or indirectly, like "the scavenger"), use its canonical name:
+                \(roster)
+
+                """
+        }
         for (index, text) in chunks.enumerated() {
             let started = Date()
             let content = try await client.chat(
                 system: extractionSystemPrompt,
-                user: "Transcript chunk \(index + 1) of \(chunks.count):\n\n\(text)",
+                user: rosterPreamble + "Transcript chunk \(index + 1) of \(chunks.count):\n\n\(text)",
                 schema: DigestSchemas.chunkExtraction
             )
             let raw = try decoder.decode(ChunkExtraction.self, from: Data(content.utf8))
@@ -56,6 +66,18 @@ public enum DigestGenerator {
             text: transcript.segments.map(\.text).joined(separator: "\n"))
         digest.discarded = discardedDuringExtraction.isEmpty ? nil : discardedDuringExtraction
         digest = Grounding.verify(digest, against: fullIndex)
+        if let context {
+            digest.npcs = digest.npcs.map { npc in
+                var npc = npc
+                npc.known = context.isKnownNPC(npc.name)
+                return npc
+            }
+            digest.locations = digest.locations.map { location in
+                var location = location
+                location.known = context.isKnownLocation(location.name)
+                return location
+            }
+        }
         if let discarded = digest.discarded, !discarded.isEmpty {
             log("Grounding check discarded \(discarded.count) item(s):")
             discarded.forEach { log("  ✗ \($0)") }
