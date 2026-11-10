@@ -3,8 +3,39 @@ import ServiceManagement
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var screenshotWindows: [NSWindow] = []
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+
+        if ProcessInfo.processInfo.environment["DNDL_SCREENSHOT"] == "1" {
+            let state = AppState()
+            screenshotWindows = [
+                presentForScreenshot(
+                    SessionsWindow().environment(state), title: "Sessions",
+                    frame: NSRect(x: 120, y: 300, width: 780, height: 500)),
+                presentForScreenshot(
+                    ReviewWindow().environment(state), title: "Voices",
+                    frame: NSRect(x: 940, y: 300, width: 720, height: 500)),
+            ]
+            NSApplication.shared.setActivationPolicy(.regular)
+            NSApplication.shared.activate(ignoringOtherApps: true)
+
+            if let dir = ProcessInfo.processInfo.environment["DNDL_SCREENSHOT_DIR"] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [self] in
+                    for (window, name) in zip(screenshotWindows, ["sessions", "voices"]) {
+                        guard let view = window.contentView,
+                            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)
+                        else { continue }
+                        view.cacheDisplay(in: view.bounds, to: rep)
+                        if let png = rep.representation(using: .png, properties: [:]) {
+                            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+                        }
+                    }
+                    NSApplication.shared.terminate(nil)
+                }
+            }
+        }
 
         // Appear in ⌘-Tab/Dock only while a window is open, like other
         // menu-bar companions: back to accessory when the last window closes.
@@ -45,6 +76,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 alert.runModal()
             }
         }
+    }
+}
+
+extension AppDelegate {
+    @MainActor
+    fileprivate func presentForScreenshot(_ root: some View, title: String, frame: NSRect) -> NSWindow {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: root))
+        window.title = title
+        window.styleMask = [.titled, .closable, .resizable]
+        window.setFrame(frame, display: true)
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        return window
     }
 }
 

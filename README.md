@@ -6,6 +6,12 @@ NPCs met, plot threads, quotes, a "previously on…" recap).
 
 No cloud. No accounts. Your table's audio never leaves your machine.
 
+| Session digest | Voice review & enrollment |
+|---|---|
+| ![Session digest view](docs/screenshots/sessions.png) | ![Voice review window](docs/screenshots/voices.png) |
+
+*(Screenshots show an invented demo campaign.)*
+
 ## How it works
 
 ```
