@@ -24,5 +24,9 @@ let package = Package(
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ]
         ),
+        .executableTarget(
+            name: "DnDListenerApp",
+            dependencies: ["ListenerCore"]
+        ),
     ]
 )
