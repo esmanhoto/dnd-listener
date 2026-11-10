@@ -4,6 +4,19 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+        // One-time placement diagnostic: a status item whose window is occluded
+        // at launch is usually hidden behind the notch of a full menu bar.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard
+                let window = NSApplication.shared.windows.first(where: {
+                    $0.className.contains("NSStatusBarWindow")
+                })
+            else { return }
+            NSLog(
+                "dndl-app: status item frame=%@ occluded=%@",
+                NSStringFromRect(window.frame),
+                window.occlusionState.contains(.visible) ? "no" : "YES (menu bar full / notch?)")
+        }
     }
 }
 
@@ -12,12 +25,18 @@ struct DnDListenerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @State private var state = AppState()
 
+    init() {
+        // Must happen before any scene is built: a status item created while the
+        // policy is .prohibited (the default for unbundled executables) never appears.
+        NSApplication.shared.setActivationPolicy(.accessory)
+    }
+
     var body: some Scene {
         MenuBarExtra {
             MenuPanel()
                 .environment(state)
         } label: {
-            Image(systemName: state.isRecording ? "record.circle.fill" : "d.circle")
+            Image(systemName: state.isRecording ? "record.circle.fill" : "dice")
         }
         .menuBarExtraStyle(.window)
 
