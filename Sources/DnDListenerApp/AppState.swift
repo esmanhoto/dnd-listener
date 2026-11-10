@@ -18,6 +18,9 @@ final class AppState {
     private var recorder: SessionRecorder?
     private var recordingDirectory: URL?
 
+    var inputLevel: Float { recorder?.currentLevel ?? 0 }
+    var bookmarkCount: Int { recorder?.bookmarks.count ?? 0 }
+
     var isRecording: Bool {
         if case .recording = phase { return true }
         return false
@@ -59,9 +62,22 @@ final class AppState {
         }
     }
 
+    func dropBookmark() {
+        guard let recorder, let recordingDirectory else { return }
+        let at = recorder.addBookmark()
+        try? Bookmarks.write(recorder.bookmarks, to: recordingDirectory.deletingLastPathComponent())
+        let total = Int(at)
+        statusMessage = String(
+            format: "Bookmarked %d:%02d:%02d (%d total).",
+            total / 3600, (total % 3600) / 60, total % 60, recorder.bookmarks.count)
+    }
+
     func stopRecording() {
         guard let recorder else { return }
         recorder.stop()
+        if let recordingDirectory, !recorder.bookmarks.isEmpty {
+            try? Bookmarks.write(recorder.bookmarks, to: recordingDirectory.deletingLastPathComponent())
+        }
         let minutes = recorder.recordedSeconds / 60
         statusMessage = String(format: "Recorded %.1f min across %d chunk(s).", minutes, recorder.chunkURLs.count)
         self.recorder = nil
@@ -115,8 +131,10 @@ final class AppState {
         }
         do {
             phase = .busy("Transcript done — digesting \(session.id)…")
-            let digest = try await DigestGenerator.generate(transcript: transcript, client: client) {
-                message in
+            let digest = try await DigestGenerator.generate(
+                transcript: transcript, client: client,
+                bookmarks: Bookmarks.load(fromSessionDirectory: session.directory)
+            ) { message in
                 Task { @MainActor in self.phase = .busy(message) }
             }
             try digest.write(to: session.directory, baseName: "session")
@@ -133,7 +151,8 @@ final class AppState {
             do {
                 let transcript = try Transcript.load(from: transcriptURL)
                 let digest = try await DigestGenerator.generate(
-                    transcript: transcript, client: OllamaClient()
+                    transcript: transcript, client: OllamaClient(),
+                    bookmarks: Bookmarks.load(fromSessionDirectory: session.directory)
                 ) { message in
                     Task { @MainActor in self.phase = .busy(message) }
                 }

@@ -78,7 +78,10 @@ struct DigestCommand: AsyncParsableCommand {
         let client = OllamaClient(baseURL: baseURL, model: llm)
 
         let started = Date()
-        let digest = try await DigestGenerator.generate(transcript: parsed, client: client) {
+        let digest = try await DigestGenerator.generate(
+            transcript: parsed, client: client,
+            bookmarks: Bookmarks.load(fromSessionDirectory: transcriptURL.deletingLastPathComponent())
+        ) {
             print($0)
         }
 

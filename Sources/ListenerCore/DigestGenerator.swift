@@ -12,7 +12,9 @@ public enum DigestGenerator {
         generic descriptions of treasure or riches in narration. "npcs" are in-game \
         characters voiced or described by the DM, never the real people at the table. \
         "quotes" are short, memorable lines worth remembering, attributed to the table \
-        speaker who said them.
+        speaker who said them. A line reading "[the DM bookmarked this moment]" marks a \
+        moment the DM flagged as important while playing — prioritize what happens around \
+        it in "events".
 
         Every item must include "evidence": a short VERBATIM quote copied exactly from the \
         transcript that supports it. Your output is automatically checked against the \
@@ -24,12 +26,13 @@ public enum DigestGenerator {
         transcript: Transcript,
         client: OllamaClient,
         context: CampaignContext? = CampaignContext.load(),
+        bookmarks: [Double] = [],
         maxChunkCharacters: Int = 16_000,
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> SessionDigest {
         try await client.checkServer()
 
-        let chunks = chunk(transcript: transcript, maxCharacters: maxChunkCharacters)
+        let chunks = chunk(transcript: transcript, bookmarks: bookmarks, maxCharacters: maxChunkCharacters)
         log("Transcript split into \(chunks.count) chunk(s); extracting with \(client.model)…")
 
         let decoder = JSONDecoder()
@@ -95,12 +98,18 @@ public enum DigestGenerator {
 
     // MARK: - Steps
 
-    static func chunk(transcript: Transcript, maxCharacters: Int) -> [String] {
+    static func chunk(transcript: Transcript, bookmarks: [Double] = [], maxCharacters: Int) -> [String] {
         let names = Dictionary(uniqueKeysWithValues: transcript.speakers.map { ($0.id, $0.displayName) })
         var chunks: [String] = []
         var current = ""
+        var remainingBookmarks = bookmarks.sorted()
         for segment in transcript.segments {
-            let line = "\(names[segment.speaker] ?? segment.speaker): \(segment.text)\n"
+            var line = ""
+            while let bookmark = remainingBookmarks.first, bookmark <= segment.end {
+                line += "[the DM bookmarked this moment]\n"
+                remainingBookmarks.removeFirst()
+            }
+            line += "\(names[segment.speaker] ?? segment.speaker): \(segment.text)\n"
             if !current.isEmpty, current.count + line.count > maxCharacters {
                 chunks.append(current)
                 current = ""

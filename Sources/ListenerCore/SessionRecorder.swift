@@ -43,9 +43,20 @@ public final class SessionRecorder: @unchecked Sendable {
 
     public private(set) var chunkURLs: [URL] = []
     public private(set) var totalFrames: AVAudioFramePosition = 0
+    public private(set) var bookmarks: [Double] = []
+    /// Smoothed input level in 0...1, updated from the audio tap.
+    public private(set) var currentLevel: Float = 0
 
     public var recordedSeconds: Double {
         Double(totalFrames) / config.sampleRate
+    }
+
+    /// Mark the current moment; returns seconds into the recording.
+    @discardableResult
+    public func addBookmark() -> Double {
+        let at = recordedSeconds
+        bookmarks.append(at)
+        return at
     }
 
     public init(directory: URL, config: Config = Config(), onChunkStarted: (@Sendable (URL) -> Void)? = nil) {
@@ -139,6 +150,13 @@ public final class SessionRecorder: @unchecked Sendable {
             return buffer
         }
         guard conversionError == nil, converted.frameLength > 0 else { return }
+
+        if let data = converted.floatChannelData?[0], converted.frameLength > 0 {
+            var sum: Float = 0
+            for i in 0..<Int(converted.frameLength) { sum += data[i] * data[i] }
+            let rms = (sum / Float(converted.frameLength)).squareRoot()
+            currentLevel = currentLevel * 0.7 + min(1, rms * 6) * 0.3
+        }
 
         do {
             try file.write(from: converted)
