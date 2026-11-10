@@ -2,47 +2,86 @@
 
 A macOS menu-bar app that records tabletop RPG sessions and turns them — fully on-device —
 into speaker-attributed transcripts and structured session digests (player actions, loot,
-NPCs met, plot threads) that [DM Grimoire] can import.
-
-**Status: early development.** See [PLAN.md](PLAN.md) for the full implementation plan.
-
-## Pipeline
-
-record → transcribe (FluidAudio / Parakeet TDT, with campaign-vocabulary boosting) →
-diarize (pyannote community-1, CoreML) → identify speakers against enrolled voiceprints
-(multiple voices per player — character voices map back to their player) → local LLM passes
-(attribution repair, extraction, recap) via any OpenAI-compatible endpoint (Ollama, LM Studio…).
+NPCs met, plot threads, quotes, a "previously on…" recap).
 
 No cloud. No accounts. Your table's audio never leaves your machine.
 
-## CLI
+## How it works
+
+```
+record (menu bar, crash-safe 5-min chunks, "mark moment" bookmarks)
+  → transcribe        FluidAudio / Parakeet TDT on the Neural Engine
+  → boost vocabulary  campaign names via CTC keyword spotting + declared aliases
+  → diarize           pyannote community-1 (CoreML)
+  → identify          voiceprints: players own many voices — character voices
+                      map back to their player; unmatched voices fall back to the DM
+  → repair            a local LLM fixes misattributed lines from dialogue context,
+                      constrained by evidence checks and a change cap
+  → digest            map-reduce extraction with a hallucination guard: every item
+                      must cite verbatim transcript evidence or it is discarded
+```
+
+The LLM steps run against any OpenAI-style local endpoint (Ollama, LM Studio…) —
+default `http://localhost:11434` with `qwen3:32b`.
+
+## The app
+
+Build and install:
+
+```sh
+Scripts/make-app.sh          # builds dist/DnD Listener.app (no Xcode needed)
+open "dist/DnD Listener.app"
+```
+
+A dice icon appears in the menu bar: start/stop recording (with live input level and a
+timer), **Mark moment** (⌘M while the panel is open) to bookmark important beats the
+digest should emphasize, one-click **Process** (transcribe → identify → repair → digest),
+a **Sessions** window to read transcripts and digests, and a **Review voices** window to
+listen to unidentified speakers and enroll them as player voiceprints. Optional
+start-at-login toggle. If your menu bar is full (notch!), the app tells you instead of
+hiding silently.
+
+Session data lives in `~/DnD Listener/`, outside the repo.
+
+## The CLI
 
 ```sh
 swift build
-
-# Record a session (crash-safe 5-minute WAV chunks; Ctrl+C to stop)
-.build/debug/dndl record
-
-# Transcribe + diarize + identify speakers
-.build/debug/dndl process session.wav [--min-speakers N | --speakers N] [--model v3|ultra|v2]
-
-# Set up the table once; enroll voices from processed transcripts
+.build/debug/dndl record                     # Ctrl+C to stop
+.build/debug/dndl process session.wav [--min-speakers N | --speakers N]
 .build/debug/dndl players add "Ana" [--dm]
-.build/debug/dndl enroll session.transcript.json --speaker S1 --player Ana --label "table voice"
-
-# Structured digest + "previously on…" recap via a local LLM (Ollama)
-.build/debug/dndl digest session.transcript.json [--llm qwen3:32b] [--endpoint http://localhost:11434]
+.build/debug/dndl enroll t.transcript.json --speaker S1 --player Ana --label "table voice"
+.build/debug/dndl repair t.transcript.json   # LLM attribution repair
+.build/debug/dndl digest t.transcript.json   # digest + recap
 ```
 
-`process` writes `<name>.transcript.json` (speaker-attributed segments + per-speaker
-embeddings) and a readable `.txt`; `digest` writes `<name>.session-digest.json` and `.md`.
-Speech models are downloaded and cached automatically on first run. A player can own many
-voiceprints — a character voice enrolls as another voiceprint of the same player, and
-voices matching no player fall back to the DM (who does the voices at a real table).
-Session data lives in `~/DnD Listener/`, outside the repo.
+Speech models download and cache automatically on first run.
+
+## Campaign integration
+
+Drop a `campaign-context.json` at `~/DnD Listener/` (exported by a campaign tool such as
+[DM Grimoire], or hand-written) and the pipeline becomes campaign-aware: player and NPC
+names steer transcription, declared aliases fix stubborn mishearings and homophones
+deterministically, the repair pass gets the player↔character map as ground truth, and the
+digest resolves entities against your rosters (`known` flags mark new ones). The digest is
+written as `session-digest.json` for the campaign tool to import. Both formats are
+specified in [docs/integration-contract.md](docs/integration-contract.md).
+
+## Trust
+
+The digest never invents: every extracted item must carry a verbatim quote from the
+transcript, verified in code (not by the model), and anything unsupported is dropped into
+a visible `discarded` list. Attribution repairs are capped, evidence-checked, and logged
+with the original label preserved.
 
 ## Requirements
 
 - Apple Silicon Mac, macOS 14+
 - Swift 6 toolchain (Command Line Tools are enough)
-- For summarization (later milestones): a local LLM endpoint such as Ollama
+- For the LLM steps: a local endpoint such as Ollama with a capable model
+
+## License
+
+MIT — see [LICENSE](LICENSE). Speech models have their own licenses (Parakeet TDT and
+pyannote community-1 are CC-BY-4.0 via [FluidAudio](https://github.com/FluidInference/FluidAudio),
+Apache-2.0); verify the current model cards before redistributing.
