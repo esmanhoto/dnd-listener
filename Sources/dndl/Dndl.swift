@@ -10,9 +10,42 @@ struct Dndl: AsyncParsableCommand {
         abstract: "D&D Listener — record, transcribe, and digest tabletop sessions.",
         subcommands: [
             ProcessCommand.self, RecordCommand.self, PlayersCommand.self, EnrollCommand.self,
-            DigestCommand.self,
+            RepairCommand.self, DigestCommand.self,
         ]
     )
+}
+
+struct RepairCommand: AsyncParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "repair",
+        abstract: "Fix misattributed speakers from dialogue context via the local LLM."
+    )
+
+    @Argument(help: "Path to a .transcript.json produced by 'dndl process'.")
+    var transcript: String
+
+    @Option(help: "Ollama base URL.")
+    var endpoint: String = "http://localhost:11434"
+
+    @Option(help: "Model name as known to Ollama.")
+    var llm: String = "qwen3:32b"
+
+    func run() async throws {
+        let transcriptURL = URL(fileURLWithPath: (transcript as NSString).expandingTildeInPath)
+        let parsed = try Transcript.load(from: transcriptURL)
+
+        guard let baseURL = URL(string: endpoint) else {
+            throw ValidationError("Invalid endpoint URL: \(endpoint)")
+        }
+        let repaired = try await AttributionRepair.repair(
+            transcript: parsed, client: OllamaClient(baseURL: baseURL, model: llm)
+        ) { print($0) }
+
+        let baseName = transcriptURL.lastPathComponent.replacingOccurrences(
+            of: ".transcript.json", with: "")
+        try repaired.write(to: transcriptURL.deletingLastPathComponent(), baseName: baseName)
+        print("\(repaired.repairs?.count ?? 0) repair(s) recorded in \(transcriptURL.lastPathComponent).")
+    }
 }
 
 struct DigestCommand: AsyncParsableCommand {

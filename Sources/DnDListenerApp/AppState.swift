@@ -102,6 +102,17 @@ final class AppState {
             statusMessage = "Transcript ready for \(session.id). Ollama isn't running — start it and click Digest for the summary."
             return
         }
+        var transcript = transcript
+        do {
+            phase = .busy("Reviewing speaker attribution…")
+            transcript = try await AttributionRepair.repair(transcript: transcript, client: client) {
+                message in
+                Task { @MainActor in self.phase = .busy(message) }
+            }
+            try transcript.write(to: session.directory, baseName: "session")
+        } catch {
+            statusMessage = "Attribution repair skipped: \(error.localizedDescription)"
+        }
         do {
             phase = .busy("Transcript done — digesting \(session.id)…")
             let digest = try await DigestGenerator.generate(transcript: transcript, client: client) {
