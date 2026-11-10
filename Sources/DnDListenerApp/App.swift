@@ -4,6 +4,23 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApplication.shared.setActivationPolicy(.accessory)
+
+        // Appear in ⌘-Tab/Dock only while a window is open, like other
+        // menu-bar companions: back to accessory when the last window closes.
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main
+        ) { notification in
+            let closing = notification.object as? NSWindow
+            DispatchQueue.main.async {
+                let remaining = NSApplication.shared.windows.filter {
+                    $0 !== closing && $0.isVisible && $0.styleMask.contains(.titled)
+                        && !$0.className.contains("StatusBar")
+                }
+                if remaining.isEmpty {
+                    NSApplication.shared.setActivationPolicy(.accessory)
+                }
+            }
+        }
         // One-time placement diagnostic: a status item whose window is occluded
         // at launch is usually hidden behind the notch of a full menu bar.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -113,6 +130,7 @@ struct MenuPanel: View {
     }
 
     private func open(window id: String) {
+        NSApplication.shared.setActivationPolicy(.regular)
         openWindow(id: id)
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
