@@ -50,12 +50,13 @@ public struct OllamaClient: Sendable {
         system: String,
         user: String,
         schema: [String: Any]? = nil,
-        temperature: Double = 0.2
+        temperature: Double = 0.2,
+        think: Bool = false
     ) async throws -> String {
         var body: [String: Any] = [
             "model": model,
             "stream": false,
-            "think": false,
+            "think": think,
             "options": ["temperature": temperature],
             "messages": [
                 ["role": "system", "content": system],

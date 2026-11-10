@@ -45,17 +45,24 @@ public enum AttributionRepair {
     static let systemPrompt = """
         You review speaker attribution in a tabletop RPG session transcript. Voice \
         diarization sometimes assigns a line to the wrong person at the table. You see \
-        numbered segments as "[index] Name: text". Look for lines whose content proves the \
-        label wrong, for example: a line where someone announces another player's character's \
-        action in that player's usual first-person style, an explicit correction such as \
-        "that was me", or an answer to a question that was directed at a specific person. \
-        Players usually describe their own character's actions; work out which character \
-        belongs to which player from the whole transcript before judging.
+        numbered segments as "[index] Name: text".
 
-        Propose a correction ONLY when the text makes the current label clearly wrong, and \
-        cite verbatim evidence from the transcript. The vast majority of labels are correct; \
-        when in doubt, propose nothing. An empty list is a good answer. Corrections are \
-        automatically validated, and a proposal with inaccurate evidence is discarded.
+        Work in two steps. STEP 1: from segments where attribution is unambiguous, build \
+        the mapping of player to character — each player consistently narrates their OWN \
+        character's actions ("Kaelen pulls his hood up" spoken by Kaelen's player, "I ready \
+        my shield" spoken as their character). STEP 2: find segments that CONTRADICT that \
+        mapping: a segment narrating character X's actions or speaking in X's first person, \
+        but labeled with a player who is not X's player. Also use explicit cues such as \
+        "that was me" immediately after a line, or an answer to a question addressed to a \
+        named character. The DM narrates everyone and voices NPCs, so segments labeled with \
+        the DM's name are almost never wrong.
+
+        A correction means: this exact segment's words were spoken by a DIFFERENT person at \
+        the table, and you name that person. Propose one ONLY when the mapping makes the \
+        current label clearly wrong. The vast majority of labels are correct; when in doubt, \
+        propose nothing — an empty list is a good answer. In "evidence", quote the segment's \
+        own words verbatim. In "reason", state the rule concisely, e.g. "narrates Brom in \
+        first person; Brom is Staffan's character".
         """
 
     public static func repair(
@@ -95,7 +102,8 @@ public enum AttributionRepair {
                 user: "Speakers at the table: \(roster).\n\nTranscript part \(index + 1) of \(chunks.count):\n\n"
                     + chunk.joined(separator: "\n"),
                 schema: schema,
-                temperature: 0.1
+                temperature: 0.1,
+                think: true
             )
             let list = try decoder.decode(CorrectionList.self, from: Data(content.utf8))
             proposed.append(contentsOf: list.corrections)
