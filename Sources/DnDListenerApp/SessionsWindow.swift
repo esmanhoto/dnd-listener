@@ -73,12 +73,7 @@ struct SessionDetail: View {
             }
 
             if let digestURL = session.digestURL, let digest = try? SessionDigest.load(from: digestURL) {
-                ScrollView {
-                    Text(DigestGenerator.markdown(for: digest))
-                        .font(.body)
-                        .textSelection(.enabled)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
+                DigestView(digest: digest)
             } else if let transcriptURL = session.transcriptURL,
                 let transcript = try? Transcript.load(from: transcriptURL)
             {
