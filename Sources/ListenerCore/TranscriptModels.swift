@@ -39,12 +39,18 @@ public struct Transcript: Codable, Sendable {
         public let start: Double
         public let end: Double
         public let text: String
+        /// Set when the repair pass relabeled this segment; holds the original cluster id.
+        public let originalSpeaker: String?
 
-        public init(speaker: String, start: Double, end: Double, text: String) {
+        public init(
+            speaker: String, start: Double, end: Double, text: String,
+            originalSpeaker: String? = nil
+        ) {
             self.speaker = speaker
             self.start = start
             self.end = end
             self.text = text
+            self.originalSpeaker = originalSpeaker
         }
     }
 
@@ -55,6 +61,8 @@ public struct Transcript: Codable, Sendable {
     public let asrModel: String
     public let speakers: [Speaker]
     public let segments: [Segment]
+    /// Audit trail of attribution-repair relabels applied to `segments`.
+    public var repairs: [String]?
 
     public init(
         version: Int = 1,
