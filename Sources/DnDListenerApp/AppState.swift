@@ -85,12 +85,33 @@ final class AppState {
                     Task { @MainActor in self.phase = .busy(message) }
                 }
                 try transcript.write(to: session.directory, baseName: "session")
-                self.statusMessage = "Transcript ready for \(session.id)."
+                await self.autoDigest(transcript: transcript, session: session)
             } catch {
                 self.statusMessage = "Processing failed: \(error.localizedDescription)"
             }
             self.phase = .idle
             self.refreshSessions()
+        }
+    }
+
+    private func autoDigest(transcript: Transcript, session: SessionInfo) async {
+        let client = OllamaClient()
+        do {
+            try await client.checkServer()
+        } catch {
+            statusMessage = "Transcript ready for \(session.id). Ollama isn't running — start it and click Digest for the summary."
+            return
+        }
+        do {
+            phase = .busy("Transcript done — digesting \(session.id)…")
+            let digest = try await DigestGenerator.generate(transcript: transcript, client: client) {
+                message in
+                Task { @MainActor in self.phase = .busy(message) }
+            }
+            try digest.write(to: session.directory, baseName: "session")
+            statusMessage = "Transcript + digest ready for \(session.id)."
+        } catch {
+            statusMessage = "Transcript ready for \(session.id); digest failed: \(error.localizedDescription)"
         }
     }
 
