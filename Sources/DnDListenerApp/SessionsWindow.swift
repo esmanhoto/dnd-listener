@@ -2,6 +2,14 @@ import AppKit
 import ListenerCore
 import SwiftUI
 
+extension View {
+    func pointingHandOnHover() -> some View {
+        onHover { inside in
+            if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
+        }
+    }
+}
+
 struct SessionsWindow: View {
     @Environment(AppState.self) private var state
     @State private var selectedSessionID: String?
@@ -62,10 +70,40 @@ struct SessionDetail: View {
             }
 
             HStack(spacing: 8) {
-                Button("Process") { state.processSession(session) }
-                    .disabled(state.isBusy || state.isRecording || session.audioChunks.isEmpty)
-                Button("Digest") { state.digestSession(session) }
-                    .disabled(state.isBusy || state.isRecording || !session.hasTranscript)
+                let locked = state.isBusy || state.isRecording
+
+                if !session.audioChunks.isEmpty {
+                    if session.hasTranscript {
+                        Button("Re-process audio") { state.processSession(session) }
+                            .buttonStyle(.bordered)
+                            .disabled(locked)
+                            .pointingHandOnHover()
+                            .help("Transcribe and identify speakers again, then re-run the digest. Overwrites the current transcript.")
+                    } else {
+                        Button("Process") { state.processSession(session) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(locked)
+                            .pointingHandOnHover()
+                            .help("Transcribe, identify speakers, and digest this session.")
+                    }
+                }
+
+                if session.hasTranscript {
+                    if session.hasDigest {
+                        Button("Re-run digest") { state.digestSession(session) }
+                            .buttonStyle(.bordered)
+                            .disabled(locked)
+                            .pointingHandOnHover()
+                            .help("Run the summary again from the transcript. Overwrites the current digest.")
+                    } else {
+                        Button("Digest") { state.digestSession(session) }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(locked)
+                            .pointingHandOnHover()
+                            .help("Extract the summary, loot, NPCs, and plot threads via the local LLM.")
+                    }
+                }
+
                 if case .busy(let message) = state.phase {
                     ProgressView().controlSize(.small)
                     Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
