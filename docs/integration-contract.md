@@ -39,7 +39,8 @@ How the listener uses it:
 - **ASR vocabulary boosting** — every name becomes a custom-vocabulary term for
   transcription, so fantasy proper nouns transcribe correctly. The term budget is limited
   (≈50 excellent, ≈230 tested), so terms are prioritized: characters and players first,
-  then NPCs, locations, items, extra vocabulary. Boosting runs with dictation-safe
+  then extra vocabulary, then NPCs and locations interleaved in list order, then items.
+  Exporters should list the entities most likely to come up (e.g. this session's) first. Boosting runs with dictation-safe
   thresholds (a term must win acoustically AND be a close string match), which cannot fix
   perfect homophones — that's what `aliases` are for: a declared alias ("Christian" for
   Chrystian, "Umj" for Umut) is applied as an exact, deterministic text substitution.
