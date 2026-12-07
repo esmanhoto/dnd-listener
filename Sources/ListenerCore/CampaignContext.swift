@@ -60,10 +60,13 @@ public struct CampaignContext: Codable, Sendable {
             player.characters.forEach { add($0) }
         }
         for player in players { add(player.name, player.aliases ?? []) }
-        for group in [npcs, locations, items] {
-            for term in group ?? [] { add(term.name, term.aliases ?? []) }
-        }
         (vocabulary ?? []).forEach { add($0) }
+        let npcs = npcs ?? [], locations = locations ?? []
+        for i in 0..<max(npcs.count, locations.count) {
+            if i < npcs.count { add(npcs[i].name, npcs[i].aliases ?? []) }
+            if i < locations.count { add(locations[i].name, locations[i].aliases ?? []) }
+        }
+        for term in items ?? [] { add(term.name, term.aliases ?? []) }
         return Array(terms.prefix(cap))
     }
 
