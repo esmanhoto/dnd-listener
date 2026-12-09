@@ -47,6 +47,9 @@ struct ReviewWindow: View {
                     }
                 }
                 .frame(maxWidth: 280)
+                Button("Apply to transcript") { applyVoices() }
+                    .disabled(transcript == nil || state.isBusy)
+                    .help("Re-match this session's speakers against the saved voiceprints. Keeps the words; no re-transcription.")
                 Spacer()
                 if !message.isEmpty {
                     Text(message).font(.caption).foregroundStyle(.secondary)
@@ -99,6 +102,19 @@ struct ReviewWindow: View {
         transcript = try? Transcript.load(from: url)
     }
 
+    private func applyVoices() {
+        guard let transcript, let transcriptURL else { return }
+        do {
+            let identified = SessionProcessor.reidentify(transcript, store: try VoiceprintStore.load())
+            let baseName = transcriptURL.lastPathComponent.replacingOccurrences(of: ".transcript.json", with: "")
+            try identified.write(to: transcriptURL.deletingLastPathComponent(), baseName: baseName)
+            self.transcript = identified
+            message = "Speakers re-matched. Re-run the digest to use them."
+        } catch {
+            message = error.localizedDescription
+        }
+    }
+
     private func sampleSegment(for speaker: Transcript.Speaker, in transcript: Transcript)
         -> Transcript.Segment?
     {
@@ -124,7 +140,7 @@ struct ReviewWindow: View {
                 toPlayer: playerName)
             try current.save()
             store = current
-            message = "Enrolled \(speaker.id) as \(playerName) · \"\(voiceprintLabel)\". Re-process to apply."
+            message = "Enrolled \(speaker.id) as \(playerName) · \"\(voiceprintLabel)\". Apply to transcript to use it."
         } catch {
             message = error.localizedDescription
         }
