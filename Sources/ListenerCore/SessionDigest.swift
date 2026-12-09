@@ -21,6 +21,8 @@ public struct SessionDigest: Codable, Sendable {
         public var evidence: String?
         /// Set when a campaign context was supplied: whether the name matched the roster.
         public var known: Bool?
+        /// Other spellings the transcript used for this name, e.g. speech-to-text mishearings.
+        public var heardAs: [String]?
     }
 
     public struct Location: Codable, Sendable {
@@ -28,6 +30,7 @@ public struct SessionDigest: Codable, Sendable {
         public var description: String?
         public var evidence: String?
         public var known: Bool?
+        public var heardAs: [String]?
     }
 
     public struct PlotThread: Codable, Sendable {
@@ -46,6 +49,10 @@ public struct SessionDigest: Codable, Sendable {
     public var sourceTranscript: String?
     public var createdAt: Date?
     public var model: String?
+    /// The campaign tool's name for the session, from the campaign context's armed session.
+    public var session: String?
+    /// The local date the session was recorded, yyyy-MM-dd.
+    public var playedOn: String?
     public var summary: String
     public var events: [Event]
     public var loot: [Loot]
@@ -73,6 +80,8 @@ public struct SessionDigest: Codable, Sendable {
         sourceTranscript = try container.decodeIfPresent(String.self, forKey: .sourceTranscript)
         createdAt = try container.decodeIfPresent(Date.self, forKey: .createdAt)
         model = try container.decodeIfPresent(String.self, forKey: .model)
+        session = try container.decodeIfPresent(String.self, forKey: .session)
+        playedOn = try container.decodeIfPresent(String.self, forKey: .playedOn)
         summary = try container.decodeIfPresent(String.self, forKey: .summary) ?? ""
         events = try container.decodeIfPresent([Event].self, forKey: .events) ?? []
         loot = try container.decodeIfPresent([Loot].self, forKey: .loot) ?? []
@@ -176,13 +185,11 @@ public enum DigestSchemas {
         ]
     }
 
-    public static var digest: [String: Any] {
-        var properties = extractionProperties
-        properties["summary"] = ["type": "string"]
-        return [
+    static var quotePicks: [String: Any] {
+        [
             "type": "object",
-            "properties": properties,
-            "required": ["summary", "events", "loot", "npcs", "locations", "plotThreads", "quotes"],
+            "properties": ["picks": ["type": "array", "items": ["type": "integer"]]],
+            "required": ["picks"],
         ]
     }
 }
