@@ -104,9 +104,10 @@ struct SessionDetail: View {
                     }
                 }
 
-                if case .busy(let message) = state.phase {
+                if case .busy(let busySession, let message) = state.phase {
                     ProgressView().controlSize(.small)
-                    Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(busySession == session.id ? message : "Working on \(busySession)…")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
 

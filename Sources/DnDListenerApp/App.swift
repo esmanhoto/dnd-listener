@@ -156,10 +156,13 @@ struct MenuPanel: View {
                 Button("Stop recording") { state.stopRecording() }
                     .keyboardShortcut(.defaultAction)
 
-            case .busy(let message):
+            case .busy(let session, let message):
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text(message).lineLimit(2)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(message).lineLimit(2)
+                        Text(session).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
 
             case .idle:
