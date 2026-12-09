@@ -10,9 +10,33 @@ struct Dndl: AsyncParsableCommand {
         abstract: "D&D Listener — record, transcribe, and digest tabletop sessions.",
         subcommands: [
             ProcessCommand.self, RecordCommand.self, PlayersCommand.self, EnrollCommand.self,
-            RepairCommand.self, DigestCommand.self,
+            IdentifyCommand.self, RepairCommand.self, DigestCommand.self,
         ]
     )
+}
+
+struct IdentifyCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "identify",
+        abstract: "Re-match a transcript's speakers against the enrolled voiceprints, without re-transcribing."
+    )
+
+    @Argument(help: "Path to a .transcript.json produced by 'dndl process'.")
+    var transcript: String
+
+    func run() throws {
+        let transcriptURL = URL(fileURLWithPath: (transcript as NSString).expandingTildeInPath)
+        let identified = SessionProcessor.reidentify(
+            try Transcript.load(from: transcriptURL), store: try VoiceprintStore.load())
+
+        let baseName = transcriptURL.lastPathComponent.replacingOccurrences(
+            of: ".transcript.json", with: "")
+        try identified.write(to: transcriptURL.deletingLastPathComponent(), baseName: baseName)
+        for speaker in identified.speakers {
+            let distance = speaker.matchDistance.map { String(format: ", distance %.2f", $0) } ?? ""
+            print("\(speaker.id) → \(speaker.player ?? "unmatched") (\(speaker.attribution?.rawValue ?? "?")\(distance))")
+        }
+    }
 }
 
 struct RepairCommand: AsyncParsableCommand {
@@ -66,6 +90,15 @@ struct DigestCommand: AsyncParsableCommand {
     @Option(name: .shortAndLong, help: "Output directory (default: alongside the transcript).")
     var output: String?
 
+    @Option(help: "Seconds to wait for each LLM reply.")
+    var timeout: Double = 900
+
+    @Flag(help: "Extract again even when a saved extraction for this transcript can be reused.")
+    var fresh = false
+
+    @Flag(help: "Reuse the saved extraction even if the roster or prompt changed: only the merge, summary and recap run.")
+    var reuseExtraction = false
+
     func run() async throws {
         let transcriptURL = URL(fileURLWithPath: (transcript as NSString).expandingTildeInPath)
         let decoder = JSONDecoder()
@@ -75,21 +108,27 @@ struct DigestCommand: AsyncParsableCommand {
         guard let baseURL = URL(string: endpoint) else {
             throw ValidationError("Invalid endpoint URL: \(endpoint)")
         }
-        let client = OllamaClient(baseURL: baseURL, model: llm)
-
-        let started = Date()
-        let digest = try await DigestGenerator.generate(
-            transcript: parsed, client: client,
-            bookmarks: Bookmarks.load(fromSessionDirectory: transcriptURL.deletingLastPathComponent())
-        ) {
-            print($0)
-        }
+        let client = OllamaClient(baseURL: baseURL, model: llm, requestTimeout: timeout)
 
         let outputDirectory = output.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
             ?? transcriptURL.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: outputDirectory, withIntermediateDirectories: true)
-
         let base = transcriptURL.lastPathComponent.replacingOccurrences(of: ".transcript.json", with: "")
+        let cacheURL = outputDirectory.appendingPathComponent("\(base).extractions.json")
+        if fresh { try? FileManager.default.removeItem(at: cacheURL) }
+
+        let started = Date()
+        let digest = try await DigestGenerator.generate(
+            transcript: parsed, client: client,
+            bookmarks: Bookmarks.load(fromSessionDirectory: transcriptURL.deletingLastPathComponent()),
+            playedOn: SessionStore.playedOn(sessionDirectory: transcriptURL.deletingLastPathComponent()),
+            extractionCache: cacheURL,
+            reuseStaleExtraction: reuseExtraction
+        ) {
+            print($0)
+            fflush(stdout)
+        }
+
         let jsonURL = outputDirectory.appendingPathComponent("\(base).session-digest.json")
         let mdURL = outputDirectory.appendingPathComponent("\(base).session-digest.md")
 
