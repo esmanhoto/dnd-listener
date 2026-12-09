@@ -57,6 +57,7 @@ swift build
 .build/debug/dndl process session.wav [--min-speakers N | --speakers N]
 .build/debug/dndl players add "Ana" [--dm]
 .build/debug/dndl enroll t.transcript.json --speaker S1 --player Ana --label "table voice"
+.build/debug/dndl identify t.transcript.json # re-match speakers after enrolling, no re-transcription
 .build/debug/dndl repair t.transcript.json   # LLM attribution repair
 .build/debug/dndl digest t.transcript.json   # digest + recap
 ```
@@ -66,10 +67,13 @@ Speech models download and cache automatically on first run.
 ## Campaign integration
 
 Drop a `campaign-context.json` at `~/DnD Listener/` (exported by a campaign tool such as
-[DM Grimoire], or hand-written) and the pipeline becomes campaign-aware: player and NPC
+[DM Grimoire], which keeps it current there itself, or hand-written) and the pipeline becomes campaign-aware: player and NPC
 names steer transcription, declared aliases fix stubborn mishearings and homophones
-deterministically, the repair pass gets the player↔character map as ground truth, and the
-digest resolves entities against your rosters (`known` flags mark new ones). The digest is
+deterministically, the repair pass and the digest get the player↔character map as ground
+truth (events and quotes are credited to characters, never to the DM), and the digest
+resolves entities against your rosters, including misheard spellings and favouring the
+NPCs and locations of the session you prepared (`known` flags mark
+new ones, `heardAs` lists the spellings heard). The digest is
 written as `session-digest.json` for the campaign tool to import. Both formats are
 specified in [docs/integration-contract.md](docs/integration-contract.md).
 

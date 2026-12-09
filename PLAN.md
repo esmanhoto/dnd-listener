@@ -162,10 +162,20 @@ no BYO keys.
 - **Structured output everywhere:** Ollama supports JSON-schema-constrained generation
   (`format` parameter). Every extraction call gets a schema; no freeform-JSON parsing.
 - **Map-reduce extraction:** never feed 50k tokens at once. Split the attributed transcript
-  into scene-sized chunks (~5–8k tokens, cut at long pauses/bookmarks), extract
-  `{actions, loot, npcs, threads, quotes}` per chunk, then one merge pass that deduplicates
-  entities ("the hooded stranger" = "Veska") and resolves references against the campaign
-  context. Keeps each call fast and inside the model's comfortable context.
+  into chunks of about 8k characters (~2k tokens; the model writes only a handful of events
+  per call whatever the chunk size, so smaller chunks keep more of the session), extract
+  `{actions, loot, npcs, threads, quotes}` per chunk, then merge the chunks in code:
+  names resolve to the one roster entry whose words they sound like ("Marlowe" → Eren
+  Marlowe, "Ricard" → Rikard Vos; ties go to the entry the session names elsewhere), same
+  names are combined, and a thread keeps its furthest status. Actions and lines are credited
+  to characters, never the DM: the DM running the table, DM narration quotes and roster
+  threads whose evidence is not about them are dropped into `discarded`. The model is
+  only asked for small bounded outputs on top: quote picks by index, the summary and the
+  recap. Asking it to re-emit every item in one merge call made the output grow with
+  session length and loop past the timeout on a 3-hour session; asking it to group
+  duplicates merged distinct NPCs, so misheard names belong in the roster's `aliases`.
+  Every call carries a `num_predict` cap; an extraction that hits it is retried as two
+  halves.
 - **Attribution repair pass:** input = transcript with per-segment attribution confidence;
   the model may relabel **only low-confidence segments**, anchored by high-confidence ones
   and dialogue cues ("Nareth, what do you do?"). Hard constraint in the prompt + schema
@@ -175,8 +185,8 @@ no BYO keys.
   quote, and a deterministic Swift check (`Grounding`) verifies that evidence actually
   occurs in the transcript (token-overlap ≥ 0.7; quotes held to near-verbatim ≥ 0.85).
   Failing items are dropped and listed under `discarded` in the digest for audit; the merge
-  pass must carry evidence through unchanged and is re-verified against the full
-  transcript; the recap is generated only from the verified digest. The guard runs in code,
+  runs in code, so evidence passes through unchanged; the recap is generated only from the
+  verified digest. The guard runs in code,
   not in the model — prompt instructions alone are not trusted. Known gap: the free-prose
   recap and summary can't be token-checked without false positives; they rely on tightened
   prompts, lower temperature, and the fact that their only input is the verified digest.
