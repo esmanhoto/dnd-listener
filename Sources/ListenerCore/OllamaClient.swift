@@ -10,6 +10,7 @@ public struct OllamaClient: Sendable {
     public enum ClientError: Error, LocalizedError {
         case serverUnreachable(String)
         case badResponse(String)
+        case outputLimitReached(limit: Int, ending: String)
 
         public var errorDescription: String? {
             switch self {
@@ -17,6 +18,8 @@ public struct OllamaClient: Sendable {
                 return "Cannot reach the LLM server at \(url). Is Ollama running? (ollama serve)"
             case .badResponse(let detail):
                 return "Unexpected LLM server response: \(detail)"
+            case .outputLimitReached(let limit, _):
+                return "The LLM reply hit its \(limit)-token cap before finishing."
             }
         }
     }
@@ -45,19 +48,25 @@ public struct OllamaClient: Sendable {
     }
 
     /// Send a chat request. When `schema` (a JSON-schema object) is provided the
-    /// response is constrained to it. Returns the assistant message content.
+    /// response is constrained to it. A reply that reaches `maxOutputTokens`
+    /// throws `outputLimitReached` instead of returning truncated content.
     public func chat(
         system: String,
         user: String,
         schema: [String: Any]? = nil,
         temperature: Double = 0.2,
-        think: Bool = false
+        think: Bool = false,
+        maxOutputTokens: Int? = nil
     ) async throws -> String {
+        var options: [String: Any] = ["temperature": temperature]
+        if let maxOutputTokens {
+            options["num_predict"] = maxOutputTokens
+        }
         var body: [String: Any] = [
             "model": model,
             "stream": false,
             "think": think,
-            "options": ["temperature": temperature],
+            "options": options,
             "messages": [
                 ["role": "system", "content": system],
                 ["role": "user", "content": user],
@@ -85,6 +94,9 @@ public struct OllamaClient: Sendable {
             var content = message["content"] as? String
         else {
             throw ClientError.badResponse("missing message.content")
+        }
+        if let maxOutputTokens, json["done_reason"] as? String == "length" {
+            throw ClientError.outputLimitReached(limit: maxOutputTokens, ending: String(content.suffix(200)))
         }
 
         // Older Ollama versions ignore `think: false`; strip any think block.
