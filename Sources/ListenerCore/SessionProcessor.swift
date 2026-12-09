@@ -43,6 +43,9 @@ public enum SessionProcessor {
         options: ProcessingOptions = ProcessingOptions(),
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> Transcript {
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Transcribing a session")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         log("Loading ASR models (\(options.modelName))…")
         let asrModels = try await AsrModels.downloadAndLoad(version: options.modelVersion)
         let asr = AsrManager(config: .default)
@@ -287,6 +290,22 @@ public enum SessionProcessor {
         }
         flush()
         return segments
+    }
+
+    /// Re-matches an existing transcript's speakers against the voiceprint store; segments are untouched.
+    public static func reidentify(
+        _ transcript: Transcript, store: VoiceprintStore, threshold: Double = ProcessingOptions().matchThreshold
+    ) -> Transcript {
+        var result = Transcript(
+            version: transcript.version,
+            audioFile: transcript.audioFile,
+            createdAt: transcript.createdAt,
+            durationSeconds: transcript.durationSeconds,
+            asrModel: transcript.asrModel,
+            speakers: identify(speakers: transcript.speakers, store: store, threshold: threshold),
+            segments: transcript.segments)
+        result.repairs = transcript.repairs
+        return result
     }
 
     static func identify(
