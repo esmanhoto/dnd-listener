@@ -8,7 +8,7 @@ final class AppState {
     enum Phase: Equatable {
         case idle
         case recording(started: Date)
-        case busy(String)
+        case busy(session: String, message: String)
     }
 
     var phase: Phase = .idle
@@ -90,16 +90,14 @@ final class AppState {
 
     func processSession(_ session: SessionInfo) {
         guard case .idle = phase else { return }
-        phase = .busy("Transcribing \(session.id)…")
+        phase = .busy(session: session.id, message: "Transcribing \(session.id)…")
         Task {
             do {
                 let audioURL = try SessionStore.joinedAudioURL(for: session)
                 let playerCount = (try? VoiceprintStore.load().players.count) ?? 0
                 let options = ProcessingOptions(minSpeakers: playerCount > 1 ? playerCount : nil)
-                let transcript = try await SessionProcessor.process(audioURL: audioURL, options: options) {
-                    message in
-                    Task { @MainActor in self.phase = .busy(message) }
-                }
+                let transcript = try await SessionProcessor.process(
+                    audioURL: audioURL, options: options, log: progress(for: session))
                 try transcript.write(to: session.directory, baseName: "session")
                 await self.autoDigest(transcript: transcript, session: session)
             } catch {
@@ -120,23 +118,21 @@ final class AppState {
         }
         var transcript = transcript
         do {
-            phase = .busy("Reviewing speaker attribution…")
-            transcript = try await AttributionRepair.repair(transcript: transcript, client: client) {
-                message in
-                Task { @MainActor in self.phase = .busy(message) }
-            }
+            phase = .busy(session: session.id, message: "Reviewing speaker attribution…")
+            transcript = try await AttributionRepair.repair(
+                transcript: transcript, client: client, log: progress(for: session))
             try transcript.write(to: session.directory, baseName: "session")
         } catch {
             statusMessage = "Attribution repair skipped: \(error.localizedDescription)"
         }
         do {
-            phase = .busy("Transcript done — digesting \(session.id)…")
+            phase = .busy(session: session.id, message: "Transcript done — digesting \(session.id)…")
             let digest = try await DigestGenerator.generate(
                 transcript: transcript, client: client,
-                bookmarks: Bookmarks.load(fromSessionDirectory: session.directory)
-            ) { message in
-                Task { @MainActor in self.phase = .busy(message) }
-            }
+                bookmarks: Bookmarks.load(fromSessionDirectory: session.directory),
+                playedOn: SessionStore.playedOn(sessionDirectory: session.directory),
+                extractionCache: session.directory.appendingPathComponent("session.extractions.json"),
+                log: progress(for: session))
             try digest.write(to: session.directory, baseName: "session")
             statusMessage = "Transcript + digest ready for \(session.id)."
         } catch {
@@ -146,16 +142,16 @@ final class AppState {
 
     func digestSession(_ session: SessionInfo) {
         guard case .idle = phase, let transcriptURL = session.transcriptURL else { return }
-        phase = .busy("Digesting \(session.id)…")
+        phase = .busy(session: session.id, message: "Digesting \(session.id)…")
         Task {
             do {
                 let transcript = try Transcript.load(from: transcriptURL)
                 let digest = try await DigestGenerator.generate(
                     transcript: transcript, client: OllamaClient(),
-                    bookmarks: Bookmarks.load(fromSessionDirectory: session.directory)
-                ) { message in
-                    Task { @MainActor in self.phase = .busy(message) }
-                }
+                    bookmarks: Bookmarks.load(fromSessionDirectory: session.directory),
+                    playedOn: SessionStore.playedOn(sessionDirectory: session.directory),
+                    extractionCache: session.directory.appendingPathComponent("session.extractions.json"),
+                    log: progress(for: session))
                 try digest.write(to: session.directory, baseName: "session")
                 self.statusMessage = "Digest ready for \(session.id)."
             } catch {
@@ -163,6 +159,15 @@ final class AppState {
             }
             self.phase = .idle
             self.refreshSessions()
+        }
+    }
+
+    private func progress(for session: SessionInfo) -> @Sendable (String) -> Void {
+        { message in
+            Task { @MainActor in
+                guard case .busy(let busySession, _) = self.phase, busySession == session.id else { return }
+                self.phase = .busy(session: session.id, message: message)
+            }
         }
     }
 
