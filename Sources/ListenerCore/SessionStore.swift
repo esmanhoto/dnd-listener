@@ -20,9 +20,20 @@ public enum SessionStore {
     }
 
     public static func newSessionDirectory(date: Date = Date()) -> URL {
+        root().appendingPathComponent(folderNameFormatter().string(from: date))
+    }
+
+    /// The local date a session was recorded, read from its folder name; nil for a folder the recorder did not name.
+    public static func playedOn(sessionDirectory: URL) -> String? {
+        let name = sessionDirectory.lastPathComponent
+        return folderNameFormatter().date(from: name) == nil ? nil : String(name.prefix(10))
+    }
+
+    static func folderNameFormatter() -> DateFormatter {
         let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd-HHmm"
-        return root().appendingPathComponent(formatter.string(from: date))
+        return formatter
     }
 
     public static func listSessions() -> [SessionInfo] {
