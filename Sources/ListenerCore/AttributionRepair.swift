@@ -72,6 +72,9 @@ public enum AttributionRepair {
         maxChunkCharacters: Int = 16_000,
         log: @escaping @Sendable (String) -> Void = { _ in }
     ) async throws -> Transcript {
+        let activity = ProcessInfo.processInfo.beginActivity(
+            options: [.userInitiated, .idleSystemSleepDisabled], reason: "Repairing speaker attribution")
+        defer { ProcessInfo.processInfo.endActivity(activity) }
         try await client.checkServer()
 
         let names = Dictionary(uniqueKeysWithValues: transcript.speakers.map { ($0.id, $0.displayName) })
