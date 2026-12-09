@@ -14,8 +14,7 @@ struct DigestView: View {
                     section("Events") {
                         ForEach(Array(digest.events.enumerated()), id: \.offset) { _, event in
                             bullet {
-                                (event.who.map { Text("\($0): ").bold() } ?? Text(""))
-                                    + Text(event.what)
+                                Text("\(event.who ?? DigestGenerator.sceneLabel): ").bold() + Text(event.what)
                             }
                         }
                     }
@@ -39,6 +38,7 @@ struct DigestView: View {
                             bullet {
                                 Text(npc.name).bold()
                                     + (npc.description.map { Text(" — \($0)") } ?? Text(""))
+                                    + Text(DigestGenerator.heardAs(npc.heardAs)).foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -50,6 +50,7 @@ struct DigestView: View {
                             bullet {
                                 Text(location.name).bold()
                                     + (location.description.map { Text(" — \($0)") } ?? Text(""))
+                                    + Text(DigestGenerator.heardAs(location.heardAs)).foregroundStyle(.secondary)
                             }
                         }
                     }
