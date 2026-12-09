@@ -23,6 +23,13 @@ public struct CampaignContext: Codable, Sendable {
         public var notes: String?
     }
 
+    /// The NPCs and locations the DM prepared for the session being recorded.
+    public struct SessionCast: Codable, Sendable {
+        public var name: String?
+        public var npcs: [String]?
+        public var locations: [String]?
+    }
+
     public var version: Int
     public var campaign: String?
     public var exportedAt: String?
@@ -33,6 +40,9 @@ public struct CampaignContext: Codable, Sendable {
     public var items: [NamedTerm]?
     public var openThreads: [Thread]?
     public var vocabulary: [String]?
+    public var session: SessionCast?
+
+    public var castNames: Set<String> { Set((session?.npcs ?? []) + (session?.locations ?? [])) }
 
     public static func defaultURL() -> URL {
         FileManager.default.homeDirectoryForCurrentUser
@@ -77,6 +87,16 @@ public struct CampaignContext: Codable, Sendable {
             .map { "\($0.name) plays \($0.characters.joined(separator: " and "))" }
         if let dm { parts.append("\(dm) is the DM") }
         return parts.joined(separator: "; ")
+    }
+
+    /// "NPCs: Bogdan, Eren Marlowe. Locations: Emberwood Village." — empty without a prepared session.
+    public var castDescription: String {
+        var lines: [String] = []
+        if let npcs = session?.npcs, !npcs.isEmpty { lines.append("NPCs: " + npcs.joined(separator: ", ") + ".") }
+        if let locations = session?.locations, !locations.isEmpty {
+            lines.append("Locations: " + locations.joined(separator: ", ") + ".")
+        }
+        return lines.joined(separator: " ")
     }
 
     /// Roster summary for the extraction prompt.
