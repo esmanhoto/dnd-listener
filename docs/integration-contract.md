@@ -30,7 +30,12 @@ except `version` and `players` are optional; empty arrays are fine.
   "openThreads": [
     { "title": "The Queen's Men patrol", "notes": "someone logged the party's movements" }
   ],
-  "vocabulary": ["Dawnmother", "Garmyr"]
+  "vocabulary": ["Dawnmother", "Garmyr"],
+  "session": {
+    "name": "Session 12",
+    "npcs": ["Old Marta"],
+    "locations": ["Saltcellar Row"]
+  }
 }
 ```
 
@@ -44,12 +49,19 @@ How the listener uses it:
   thresholds (a term must win acoustically AND be a close string match), which cannot fix
   perfect homophones — that's what `aliases` are for: a declared alias ("Christian" for
   Chrystian, "Umj" for Umut) is applied as an exact, deterministic text substitution.
+  Each match is replaced by the full name, so an alias must be a whole alternative name:
+  "Ricard" as an alias of Rikard Vos would turn "Ricard Vos" into "Rikard Vos Vos". The
+  digest resolves partial and misheard names on its own ("Ricard" → Rikard Vos).
 - **Attribution repair** — the player↔character map is passed to the repair pass as ground
   truth instead of being inferred from context.
 - **Extraction reconciliation** — the rosters are given to the digest extraction so
   entities resolve to existing names ("the scavenger" → *Old Marta*) instead of creating
   duplicates; entities not in the roster are marked `"known": false` in the digest.
 - **Open threads** — passed to extraction so thread updates reference existing titles.
+- **Session cast** — `session` lists the NPCs and locations the DM prepared for the session
+  being recorded. The extraction is told to expect them, and a name that fits several
+  roster entries resolves to the cast member ("Ludwig" → *Ludwig von Graff*, not another
+  Ludwig). Omit it when no session is prepared.
 
 ## 2. `session-digest.json` (listener → campaign tool)
 
@@ -62,25 +74,44 @@ Written next to each processed session (`<session>/session.session-digest.json`)
   "sourceTranscript": "session.wav",
   "createdAt": "2026-11-08T09:12:00Z",
   "model": "qwen3:32b",
+  "session": "Session 01 - The Road to Drakkenheim",
+  "playedOn": "2026-11-07",
   "summary": "3-6 sentence factual summary",
-  "events": [{ "who": "Staffan", "what": "…", "evidence": "verbatim transcript quote" }],
+  "events": [{ "who": "Jakarom Brasswell", "what": "…", "evidence": "verbatim transcript quote" }],
   "loot": [{ "item": "Silver locket", "recipient": "Kaelen", "notes": "…", "evidence": "…" }],
-  "npcs": [{ "name": "Old Marta", "description": "…", "known": true, "evidence": "…" }],
+  "npcs": [{ "name": "Old Marta", "description": "…", "known": true, "heardAs": ["Old Martha"], "evidence": "…" }],
   "locations": [{ "name": "…", "description": "…", "known": false, "evidence": "…" }],
   "plotThreads": [{ "title": "…", "status": "new|advanced|resolved", "notes": "…", "evidence": "…" }],
-  "quotes": [{ "speaker": "Henna", "quote": "…" }],
+  "quotes": [{ "speaker": "Ember Marbleheart", "quote": "…" }],
   "recap": "'Previously on…' text",
-  "discarded": ["items removed by the grounding check, for audit"]
+  "discarded": ["items removed by the grounding or table checks, for audit"]
 }
 ```
 
 Guarantees the importer can rely on:
 
+- `session` is the campaign context's `session.name` when the digest was written, and
+  `playedOn` the local date the session was recorded; each is absent when unknown.
 - Every item carried verbatim `evidence` that was verified to occur in the transcript
   (the grounding check); `discarded` lists what failed.
 - `quotes` are near-verbatim transcript lines.
-- Speaker names in `events`/`quotes` are real table-player names (post repair pass), not
-  cluster ids, whenever voiceprints were enrolled.
+- `who` in `events` and `speaker` in `quotes` name in-game characters: a player character
+  (by character name, never the player) or an NPC; never the DM. DM narration, rules talk
+  and lines from unrecognised voices are not quotes, and the DM running the table is not
+  an event.
+- An open thread from the campaign context is never `resolved` by the listener, only
+  `advanced`: the DM closes quests in the campaign tool.
+- An open thread from the campaign context comes back only when its evidence is about it,
+  and a roster NPC or location only when the transcript names it; the rest are listed
+  under `discarded`.
+- `who` is absent for scene beats with no single actor ("the bandits are armed"), and an
+  event's `what` uses character names, not players'.
+- `npcs` never contain the people at the table or the player characters, and `locations`
+  are named places, never generic ones ("the table"); the rest are listed under `discarded`.
+- An event's `what` and the summary spell names as the roster does: a word that is an
+  entity's alias is rewritten to that entity's own spelling ("Dragonhide" → Drakkenheim).
+- `heardAs` lists the other spellings the transcript used for an NPC or location that was
+  resolved to a roster name ("Ricard" → Rikard Vos), when a campaign context was supplied.
 - `known` is only present when a campaign context was supplied: `true` means the name
   matched the roster, `false` proposes a new entity.
 
@@ -89,5 +120,8 @@ Importer expectations (Grimoire side):
 - Treat the digest as *proposals*: show a review step, don't silently write the wiki.
 - Match `known: true` entities to existing pages by name/alias; create stubs for
   `known: false` ones on approval.
+- Offer `heardAs` names as new aliases of the entity, so the next export corrects them at
+  transcription time.
 - A session page should keep `summary`, `events`, `loot`, `quotes`, and `recap`; thread
-  updates append to existing thread pages.
+  updates append to existing thread pages. Name and date it from `session` and
+  `playedOn` when present.
