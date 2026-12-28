@@ -13,25 +13,36 @@ public enum DigestGenerator {
 
         "events" are the notable in-game actions and scene beats: arrivals, departures, \
         meetings, deals, discoveries, fights, decisions; write each "what" as a full sentence \
-        that names who acts. Rules talk and the DM calling for \
-        rolls are not events, but the action a roll resolves is: say whether it worked when \
-        the transcript shows the outcome ("Flicker plays music to calm the group, but fails"), \
-        and never guess one it does not show. In "who", name the in-game character who acts: \
+        that names who acts, and give an action and its outcome as one event. Rules talk, \
+        questions about how an ability works, and the DM calling for rolls are not events, \
+        but the action a roll resolves is: say whether it worked when the transcript shows \
+        the outcome, and never guess one it does not show. When the DM recaps earlier \
+        sessions, that recap is not part of this session: leave what it tells out of every \
+        field, "summary" included. Talk about real life (food at the table, breaks, door codes, \
+        directions) is not part of the game. Call NPCs by their name instead of a description \
+        once the transcript gives it, also after they change or transform. In "who", name the in-game character who acts: \
         a player character by its character name, never the player's real name, or an NPC. \
         When a player declares an action and the DM narrates it, the actor is that player's \
         character, not the DM. Never put the DM in "who"; leave it out when no character acts \
-        or the event describes a situation ("the bandits are armed"). NPCs, locations and \
+        or the event describes a situation. NPCs, locations and \
         plotThreads from the campaign roster belong in the output only when this part of the \
         transcript names them; a roster thread is "resolved" only when the transcript shows \
         it ending. "loot" means items the party actually acquires, loses, \
         or is concretely offered during play — never generic descriptions of treasure or \
-        riches in narration. "npcs" are in-game characters voiced or described by the DM, \
+        riches in narration, never items only priced, asked about or declined, never services \
+        like a room or a meal, and never items used up during play, like a potion someone drinks. "npcs" are in-game characters voiced or described by the DM, \
         never the people at the table and never the player characters. "quotes" are short \
         (one or two sentences), memorable in-character lines; in "speaker", name the character speaking: the \
-        player's character, or the NPC the DM is voicing. Narration, rules talk and \
-        out-of-character chatter are not quotes. A line reading "[the DM bookmarked this \
+        player's character, or the NPC the DM is voicing. Narration, including the DM \
+        describing what a character does or feels, rules talk and out-of-character chatter \
+        are not quotes. A line reading "[the DM bookmarked this \
         moment]" marks a moment the DM flagged as important while playing — prioritize what \
         happens around it in "events".
+
+        "summary" narrates this part in 2-5 sentences, in order: who does what, how rolls turn \
+        out, and what changes (someone arrives, transforms, falls, flees, dies). Use character and \
+        NPC names, never the players' real names or the DM. State only what this part shows; \
+        leave motives and causes out unless the transcript says them.
 
         Every item must include "evidence": a short VERBATIM quote copied exactly from the \
         transcript that supports it. Your output is automatically checked against the \
@@ -187,9 +198,10 @@ public enum DigestGenerator {
         for (index, text) in chunks.enumerated() {
             let started = Date()
             let label = "Chunk \(index + 1)/\(chunks.count)"
+            let before = extractions.last?.summary.map { "What happened just before this part: \($0)\n\n" } ?? ""
             let extraction = try await extractChunk(
                 text, label: label, client: client, discarded: &discarded, log: log
-            ) { preamble + "Transcript chunk \(index + 1) of \(chunks.count):\n\n\($0)" }
+            ) { preamble + before + "Transcript chunk \(index + 1) of \(chunks.count):\n\n\($0)" }
             extractions.append(extraction)
             log(String(format: "%@ extracted in %.0fs (%d events, %d NPCs, %d threads)",
                        label, Date().timeIntervalSince(started),
@@ -253,11 +265,27 @@ public enum DigestGenerator {
         var discarded = discarded
         let preferred = sessionRosterNames(in: extractions, context: context)
         let properNouns = properNouns(in: source)
+        let lines = transcriptLines(source)
         let extractions = extractions.map {
             attributingToCharacters(
-                $0, context: context, preferring: preferred, properNouns: properNouns, discarded: &discarded)
+                $0, context: context, preferring: preferred, properNouns: properNouns,
+                speakerOf: { transcriptSpeaker(of: $0, in: lines) }, discarded: &discarded)
         }
         var digest = merge(extractions, context: context, preferring: preferred)
+        digest.loot = combiningSameItems(digest.loot)
+        digest.quotes = digest.quotes.map { quote in
+            var quote = quote
+            quote.quote = tidied(quote.quote)
+            return quote
+        }
+        if let context {
+            let openThreads = Set((context.openThreads ?? []).map { normalizedKey($0.title) })
+            digest.plotThreads = digest.plotThreads.filter { thread in
+                guard thread.status == "resolved", !openThreads.contains(normalizedKey(thread.title)) else { return true }
+                discarded.append("plot thread \"\(thread.title)\" — began and ended this session: a scene, not a thread")
+                return false
+            }
+        }
         discarded = collapsingRepeats(discarded)
         digest.discarded = discarded.isEmpty ? nil : discarded
         log("Merged \(extractions.count) chunk(s): \(digest.events.count) events, \(digest.npcs.count) NPCs, "
@@ -276,6 +304,11 @@ public enum DigestGenerator {
             }
             digest = respellingNames(in: digest, context: context)
         }
+        let respell = context.map { respeller(for: digest, context: $0) }
+        let partNotes = extractions.compactMap(\.summary).map { note in
+            guard let context, let respell else { return note }
+            return respell(storyOnly(note, context: context))
+        }
         if !discarded.isEmpty {
             log("Discarded \(discarded.count) item(s):")
             discarded.forEach { log("  ✗ \($0)") }
@@ -285,11 +318,13 @@ public enum DigestGenerator {
 
         if digest.quotes.count > maxQuotes {
             log("Picking the best \(maxQuotes) of \(digest.quotes.count) quotes…")
-            digest.quotes = await pickQuotes(from: digest.quotes, client: client, log: log)
+            let (picked, others) = await pickQuotes(from: digest.quotes, client: client, log: log)
+            digest.quotes = picked
+            digest.otherQuotes = others
         }
 
         log("Writing summary…")
-        digest.summary = try await summary(for: digest, context: context, client: client)
+        digest.summary = try await summary(for: digest, partNotes: partNotes, context: context, client: client)
         log("Writing recap…")
         digest.recap = try await recap(for: digest, client: client)
         return digest
@@ -301,18 +336,25 @@ public enum DigestGenerator {
         var picks: [Int]
     }
 
+    /// The model's picks become `quotes`; every other candidate stays in `otherQuotes` for the DM to choose from.
     static func pickQuotes(
         from quotes: [SessionDigest.Quote],
         client: OllamaClient,
         log: @escaping @Sendable (String) -> Void
-    ) async -> [SessionDigest.Quote] {
+    ) async -> (picked: [SessionDigest.Quote], others: [SessionDigest.Quote]) {
+        func split(_ chosen: [Int]) -> ([SessionDigest.Quote], [SessionDigest.Quote]) {
+            let picked = Set(chosen)
+            return (chosen.sorted().map { quotes[$0] }, quotes.indices.filter { !picked.contains($0) }.map { quotes[$0] })
+        }
         let list = quotes.enumerated().map { "[\($0.offset)] \($0.element.speaker): \($0.element.quote)" }
         do {
             let content = try await client.chat(
                 system: """
-                    From these numbered lines spoken at a tabletop RPG session, pick the most \
-                    memorable: funny, dramatic, or in-character moments the table will want to \
-                    remember. Return the numbers of at most \(maxQuotes) lines, best first.
+                    From these numbered lines spoken at a tabletop RPG session, pick the ones the \
+                    table will want to remember: the funniest, most dramatic or most emotional \
+                    moments of the story, from different scenes. Skip rules talk ("make a \
+                    deception check"), plans, logistics, unfinished sentences and ordinary chatter. \
+                    Return the numbers of at most \(maxQuotes) lines, best first.
                     """,
                 user: list.joined(separator: "\n"),
                 schema: DigestSchemas.quotePicks,
@@ -321,23 +363,28 @@ public enum DigestGenerator {
             )
             var chosen: [Int] = []
             for index in try JSONDecoder().decode(QuotePicks.self, from: Data(content.utf8)).picks
-            where quotes.indices.contains(index) && !chosen.contains(index) {
+            where quotes.indices.contains(index) && !chosen.contains(index) && chosen.count < maxQuotes {
                 chosen.append(index)
             }
-            if !chosen.isEmpty {
-                return chosen.prefix(maxQuotes).sorted().map { quotes[$0] }
-            }
+            if !chosen.isEmpty { return split(chosen) }
             log("Quote selection returned no valid picks; keeping the first \(maxQuotes).")
         } catch {
             log("Quote selection skipped (\(error.localizedDescription)); keeping the first \(maxQuotes).")
         }
-        return Array(quotes.prefix(maxQuotes))
+        return split(Array(quotes.indices.prefix(maxQuotes)))
     }
 
-    static func summary(for digest: SessionDigest, context: CampaignContext?, client: OllamaClient) async throws -> String {
+    static func summary(
+        for digest: SessionDigest, partNotes: [String], context: CampaignContext?, client: OllamaClient
+    ) async throws -> String {
         var lines: [String] = []
         if let table = context?.characterMapDescription, !table.isEmpty {
             lines.append("At the table: \(table).\n")
+        }
+        if !partNotes.isEmpty {
+            lines.append("Notes on each part of the session, in order:")
+            lines += partNotes.enumerated().map { "\($0.offset + 1). \($0.element)" }
+            lines.append("")
         }
         lines.append("Events, in order:")
         lines += digest.events.map { "- \($0.who.map { "\($0): " } ?? "")\($0.what)" }
@@ -347,33 +394,32 @@ public enum DigestGenerator {
         }
         return try await client.chat(
             system: """
-                Write a factual 3-6 sentence summary of one tabletop RPG session from its list \
-                of events and plot threads, following the order of events. Refer to player \
-                characters by their character names, never to the players or the DM. Use only \
-                what the list states: never add any event, name, or detail it does not contain. \
-                Output only the summary text, no title or preamble.
+                Write the summary of one tabletop RPG session for the DM's campaign notes, from \
+                notes on each part of the session and its list of events, in order. Write one \
+                short paragraph per scene (a stretch of play in one place or situation) and keep \
+                every scene, each player character's notable moments, and how important rolls \
+                turned out. Refer to player characters by their character names, never to the \
+                players or the DM. Use only what the notes and events state: never add an event, \
+                name, cause, motive or relationship they do not contain, and leave out what they \
+                leave unclear. Leave out rules talk and table chatter. Output only the \
+                paragraphs, no title, headings or preamble.
                 """,
             user: lines.joined(separator: "\n"),
-            maxOutputTokens: 1024
+            maxOutputTokens: 2048
         )
     }
 
     static func recap(for digest: SessionDigest, client: OllamaClient) async throws -> String {
-        var verified = digest
-        // `discarded` quotes the text of items that failed grounding; it must not feed the recap.
-        verified.discarded = nil
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.sortedKeys]
-        let digestJSON = String(decoding: try encoder.encode(verified), as: UTF8.self)
-        return try await client.chat(
+        try await client.chat(
             system: """
                 Write a "Previously on…" recap for the DM to read aloud at the start of the \
-                next session. Address the party as "you". Dramatic delivery, but every fact \
-                must come from the digest: never add any event, creature, object, place, or \
-                danger that the digest does not mention. Rephrasing is fine; adding is not. \
-                At most 120 words. Output only the recap text, no title or preamble.
+                next session, from the session summary. Address the party as "you". Dramatic \
+                delivery, but every fact must come from the summary: never add any event, \
+                creature, object, place, cause or danger that it does not mention. Rephrasing \
+                is fine; adding is not. At most 150 words. Output only the recap text, no title \
+                or preamble.
                 """,
-            user: digestJSON,
+            user: digest.summary,
             temperature: 0.4,
             maxOutputTokens: 512
         )

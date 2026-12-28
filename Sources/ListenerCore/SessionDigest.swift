@@ -60,6 +60,8 @@ public struct SessionDigest: Codable, Sendable {
     public var locations: [Location]
     public var plotThreads: [PlotThread]
     public var quotes: [Quote]
+    /// The quote candidates the model did not pick, for the DM to choose from.
+    public var otherQuotes: [Quote]?
     public var recap: String?
     /// Items the grounding check removed, with the reason — kept for auditability.
     public var discarded: [String]?
@@ -89,13 +91,15 @@ public struct SessionDigest: Codable, Sendable {
         locations = try container.decodeIfPresent([Location].self, forKey: .locations) ?? []
         plotThreads = try container.decodeIfPresent([PlotThread].self, forKey: .plotThreads) ?? []
         quotes = try container.decodeIfPresent([Quote].self, forKey: .quotes) ?? []
+        otherQuotes = try container.decodeIfPresent([Quote].self, forKey: .otherQuotes)
         recap = try container.decodeIfPresent(String.self, forKey: .recap)
         discarded = try container.decodeIfPresent([String].self, forKey: .discarded)
     }
 }
 
-/// The per-chunk extraction result (digest minus summary/recap/metadata).
+/// The per-chunk extraction result: digest items plus a narration of the chunk.
 public struct ChunkExtraction: Codable, Sendable {
+    public var summary: String?
     public var events: [SessionDigest.Event]
     public var loot: [SessionDigest.Loot]
     public var npcs: [SessionDigest.NPC]
@@ -121,6 +125,7 @@ public enum DigestSchemas {
     ] }
 
     static var extractionProperties: [String: Any] { [
+        "summary": ["type": "string"],
         "events": ["type": "array", "items": eventItems],
         "loot": [
             "type": "array",
@@ -181,7 +186,7 @@ public enum DigestSchemas {
         [
             "type": "object",
             "properties": extractionProperties,
-            "required": ["events", "loot", "npcs", "locations", "plotThreads", "quotes"],
+            "required": ["summary", "events", "loot", "npcs", "locations", "plotThreads", "quotes"],
         ]
     }
 

@@ -90,7 +90,7 @@ public enum Grounding {
         digest = verify(digest, against: index)
         discarded.append(contentsOf: digest.discarded ?? [])
         return ChunkExtraction(
-            events: digest.events, loot: digest.loot, npcs: digest.npcs,
+            summary: extraction.summary, events: digest.events, loot: digest.loot, npcs: digest.npcs,
             locations: digest.locations, plotThreads: digest.plotThreads, quotes: digest.quotes)
     }
 }
