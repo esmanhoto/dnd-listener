@@ -35,6 +35,8 @@ public struct CampaignContext: Codable, Sendable {
     public var exportedAt: String?
     public var dm: String?
     public var players: [PlayerRef]
+    /// The player characters, with a short description such as "Gnome Druid".
+    public var characters: [NamedTerm]?
     public var npcs: [NamedTerm]?
     public var locations: [NamedTerm]?
     public var items: [NamedTerm]?
@@ -82,9 +84,15 @@ public struct CampaignContext: Codable, Sendable {
 
     /// "Chrystian plays Kaelen; Henna plays Mirelle" — ground truth for the repair pass.
     public var characterMapDescription: String {
+        let details = Dictionary(
+            (characters ?? []).compactMap { term in term.description.map { (term.name, $0) } },
+            uniquingKeysWith: { first, _ in first })
         var parts = players
             .filter { !$0.characters.isEmpty }
-            .map { "\($0.name) plays \($0.characters.joined(separator: " and "))" }
+            .map { player in
+                let played = player.characters.map { name in details[name].map { "\(name) (\($0))" } ?? name }
+                return "\(player.name) plays \(played.joined(separator: " and "))"
+            }
         if let dm { parts.append("\(dm) is the DM") }
         return parts.joined(separator: "; ")
     }

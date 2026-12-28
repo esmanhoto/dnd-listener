@@ -13,6 +13,7 @@ extension SessionDigest.Location: DigestEntity {}
 extension ChunkExtraction {
     func appending(_ other: ChunkExtraction) -> ChunkExtraction {
         ChunkExtraction(
+            summary: [summary, other.summary].compactMap { $0 }.joined(separator: " "),
             events: events + other.events, loot: loot + other.loot, npcs: npcs + other.npcs,
             locations: locations + other.locations, plotThreads: plotThreads + other.plotThreads,
             quotes: quotes + other.quotes)
@@ -57,7 +58,8 @@ extension DigestGenerator {
     /// Credits lines and actions to characters, never the DM; drops table talk, narration, people as NPCs and off-topic quest updates.
     static func attributingToCharacters(
         _ extraction: ChunkExtraction, context: CampaignContext?, preferring preferred: Set<String> = [],
-        properNouns: Set<[Character]> = [], discarded: inout [String]
+        properNouns: Set<[Character]> = [], speakerOf: (String) -> String? = { _ in nil },
+        discarded: inout [String]
     ) -> ChunkExtraction {
         guard let context else { return extraction }
         let characters = context.players.flatMap(\.characters).map { CampaignContext.NamedTerm(name: $0) }
@@ -89,17 +91,6 @@ extension DigestGenerator {
             return key == "unknown" || (key.count > 1 && key.first == "s" && key.dropFirst().allSatisfy(\.isNumber))
         }
         let openThreads = Set((context.openThreads ?? []).map { normalizedKey($0.title) })
-        func inCharacter(_ text: String) -> String {
-            context.players.filter { $0.characters.count == 1 }.reduce(text) { text, player in
-                let shortName = String(player.characters[0].split(separator: " ").first ?? "")
-                return ([player.name] + (player.aliases ?? [])).reduce(text) { text, name in
-                    text.replacingOccurrences(
-                        of: "\\b\(NSRegularExpression.escapedPattern(for: name))\\b(\\s*\\((as\\s+)?[^)]*\\))?",
-                        with: NSRegularExpression.escapedTemplate(for: shortName),
-                        options: [.regularExpression, .caseInsensitive])
-                }
-            }
-        }
         func actor(of event: SessionDigest.Event) -> String? {
             if let who = event.who, !isDM(who) {
                 let resolvedWho = character(who)
@@ -126,15 +117,28 @@ extension DigestGenerator {
                 return nil
             }
             var event = event
-            event.what = inCharacter(event.what)
+            event.what = inCharacter(event.what, context: context)
             event.who = actor(of: event)
             return event
         }
         result.quotes = extraction.quotes.compactMap { quote in
             guard !isDM(quote.speaker), !isUnidentified(quote.speaker), quote.quote.count <= maxQuoteCharacters
             else { return nil }
+            guard !isRulesTalk(quote.quote) else {
+                discarded.append("quote \"\(quote.quote)\" — rules talk, not an in-character line")
+                return nil
+            }
             var quote = quote
             quote.speaker = character(quote.speaker)
+            if let said = speakerOf(quote.quote), rosterName(for: quote.speaker, in: characters) != nil {
+                if isDM(said) {
+                    discarded.append("quote \"\(quote.quote)\" — said by the DM, not \(quote.speaker)")
+                    return nil
+                }
+                if let player = player(named: said), player.characters.count == 1 {
+                    quote.speaker = player.characters[0]
+                }
+            }
             guard !isAddressed(quote.quote, to: quote.speaker) else {
                 discarded.append("quote \"\(quote.quote)\" — addressed to \(quote.speaker), not said by them")
                 return nil
@@ -172,6 +176,10 @@ extension DigestGenerator {
                 discarded.append("NPC \"\(npc.name)\" — a player character, not an NPC")
                 return false
             }
+            if (context.locations ?? []).contains(where: { normalizedKey($0.name) == normalizedKey(npc.name) }) {
+                discarded.append("NPC \"\(npc.name)\" — a place, not a person")
+                return false
+            }
             guard isNamed(npc, roster: context.npcs ?? []) else {
                 discarded.append("NPC \"\(npc.name)\" — from the roster, but never named in the transcript")
                 return false
@@ -181,8 +189,60 @@ extension DigestGenerator {
         return result
     }
 
-    /// Rewrites misheard names in free text to the roster's spelling: "Andra attacks Amber" → "Endra attacks Ember".
+    /// "Alex uses Investigation", "Sam's character casts" → "Brom uses Investigation", "Mirelle casts".
+    static func inCharacter(_ text: String, context: CampaignContext) -> String {
+        context.players.filter { $0.characters.count == 1 }.reduce(text) { text, player in
+            let shortName = String(player.characters[0].split(separator: " ").first ?? "")
+            return ([player.name] + (player.aliases ?? [])).reduce(text) { text, name in
+                text.replacingOccurrences(
+                    of: "\\b\(NSRegularExpression.escapedPattern(for: name))\\b('s character\\b)?(\\s*\\((as\\s+)?[^)]*\\))?",
+                    with: NSRegularExpression.escapedTemplate(for: shortName),
+                    options: [.regularExpression, .caseInsensitive])
+            }
+        }
+    }
+
+    /// A part's narration in character: player names become characters and sentences about the DM are dropped.
+    static func storyOnly(_ narration: String, context: CampaignContext) -> String {
+        let dmWords = ["dm"] + (context.dm.map { [normalizedKey($0)] } ?? [])
+        var sentences: [String] = []
+        narration.enumerateSubstrings(in: narration.startIndex..., options: .bySentences) { sentence, _, _, _ in
+            guard let sentence = sentence?.trimmingCharacters(in: .whitespacesAndNewlines), !sentence.isEmpty else { return }
+            let words = Set(normalizedKey(sentence).split(separator: " ").map(String.init))
+            if dmWords.allSatisfy({ !words.contains($0) }) { sentences.append(sentence) }
+        }
+        return inCharacter(sentences.joined(separator: " "), context: context)
+    }
+
     static func respellingNames(in digest: SessionDigest, context: CampaignContext) -> SessionDigest {
+        let respelled = respeller(for: digest, context: context)
+        var digest = digest
+        digest.events = digest.events.map { event in
+            var event = event
+            event.what = respelled(event.what)
+            return event
+        }
+        digest.plotThreads = digest.plotThreads.map { thread in
+            var thread = thread
+            thread.title = respelled(thread.title)
+            thread.notes = thread.notes.map(respelled)
+            return thread
+        }
+        digest.npcs = digest.npcs.map { npc in
+            var npc = npc
+            npc.description = npc.description.map(respelled)
+            return npc
+        }
+        digest.locations = digest.locations.map { location in
+            var location = location
+            location.description = location.description.map(respelled)
+            return location
+        }
+        return digest
+    }
+
+    /// Rewrites misheard names in free text to the roster's spelling: "Andra attacks Amber" → "Endra attacks Ember".
+    static func respeller(for digest: SessionDigest, context: CampaignContext) -> (String) -> String {
         func capitalisedWords(_ names: [String]) -> Set<String> {
             Set(names.flatMap { $0.split(whereSeparator: { !$0.isLetter }).map(String.init) }
                 .filter { $0.first?.isUppercase == true })
@@ -229,30 +289,73 @@ extension DigestGenerator {
             flush()
             return result
         }
+        return respelled
+    }
 
-        var digest = digest
-        digest.events = digest.events.map { event in
-            var event = event
-            event.what = respelled(event.what)
-            return event
+    static let rulesWords: Set<String> = [
+        "check", "checks", "roll", "rolls", "rolled", "initiative", "dc", "d20", "modifier",
+    ]
+
+    /// "Make a deception check", "roll initiative": the table running the game, not a line from the story.
+    static func isRulesTalk(_ line: String) -> Bool {
+        let words = normalizedKey(line).split(separator: " ").map(String.init)
+        let phrase = " " + words.joined(separator: " ") + " "
+        return words.contains(where: rulesWords.contains)
+            || [" saving throw", " hit points", " spell slot", " bonus action"].contains { phrase.contains($0) }
+    }
+
+    /// Who the transcript says spoke a quote: the label of the one line holding it, nil when unclear.
+    static func transcriptSpeaker(of quote: String, in lines: [(speaker: String, words: Set<String>)]) -> String? {
+        let quoteWords = Grounding.tokens(of: quote)
+        guard quoteWords.count >= 3 else { return nil }
+        let holders = lines.filter { line in
+            Double(quoteWords.filter(line.words.contains).count) / Double(quoteWords.count) >= 0.9
         }
-        digest.plotThreads = digest.plotThreads.map { thread in
-            var thread = thread
-            thread.title = respelled(thread.title)
-            thread.notes = thread.notes.map(respelled)
-            return thread
+        let speakers = Set(holders.map(\.speaker))
+        return speakers.count == 1 ? speakers.first : nil
+    }
+
+    static func transcriptLines(_ source: String) -> [(speaker: String, words: Set<String>)] {
+        source.split(separator: "\n").compactMap { line in
+            guard let colon = line.range(of: ": ") else { return nil }
+            return (String(line[..<colon.lowerBound]), Set(Grounding.tokens(of: String(line[colon.upperBound...]))))
         }
-        digest.npcs = digest.npcs.map { npc in
-            var npc = npc
-            npc.description = npc.description.map(respelled)
-            return npc
+    }
+
+    static let groupRecipients: Set<String> = ["party", "group", "everyone", "team", "all", "us"]
+
+    /// "a healthy horse" and "horse" are one item; a recipient like "the party" names no one.
+    static func combiningSameItems(_ loot: [SessionDigest.Loot]) -> [SessionDigest.Loot] {
+        func words(_ item: String) -> Set<Substring> { Set(normalizedKey(item).split(separator: " ")) }
+        var kept: [SessionDigest.Loot] = []
+        for var item in loot {
+            if let recipient = item.recipient, groupRecipients.contains(normalizedKey(recipient)) {
+                item.recipient = nil
+            }
+            let itemWords = words(item.item)
+            guard let same = kept.firstIndex(where: {
+                let keptWords = words($0.item)
+                return keptWords.isSubset(of: itemWords) || itemWords.isSubset(of: keptWords)
+            }) else {
+                kept.append(item)
+                continue
+            }
+            if itemWords.count > words(kept[same].item).count { kept[same].item = item.item }
+            kept[same].recipient = kept[same].recipient ?? item.recipient
+            kept[same].notes = kept[same].notes ?? item.notes
         }
-        digest.locations = digest.locations.map { location in
-            var location = location
-            location.description = location.description.map(respelled)
-            return location
-        }
-        return digest
+        return kept
+    }
+
+    /// Speech-to-text keeps stutters and fillers: "I I I cannot, uh, go" → "I cannot, go".
+    static func tidied(_ quote: String) -> String {
+        [
+            ("\\b(?:uh|um|uhm|erm)\\b,?\\s*", ""),
+            ("\\b([\\w']+)(?:\\s+\\1\\b)+", "$1"),
+            ("\\s{2,}", " "),
+        ].reduce(quote) { text, rule in
+            text.replacingOccurrences(of: rule.0, with: rule.1, options: [.regularExpression, .caseInsensitive])
+        }.trimmingCharacters(in: .whitespaces)
     }
 
     static func collapsingRepeats(_ lines: [String]) -> [String] {
