@@ -18,6 +18,9 @@ except `version` and `players` are optional; empty arrays are fine.
     { "name": "Henna", "characters": ["Mirelle"] },
     { "name": "Staffan", "characters": ["Brom"], "aliases": ["Stefan"] }
   ],
+  "characters": [
+    { "name": "Brom", "description": "Dwarf Fighter" }
+  ],
   "npcs": [
     { "name": "Old Marta", "aliases": ["Marta"], "description": "scavenger in the Ashen Ward" }
   ],
@@ -54,6 +57,9 @@ How the listener uses it:
   digest resolves partial and misheard names on its own ("Ricard" → Rikard Vos).
 - **Attribution repair** — the player↔character map is passed to the repair pass as ground
   truth instead of being inferred from context.
+- **Characters** — each player character's `description` (species and class) goes with the
+  player↔character map to the digest, so it describes the characters correctly ("a gnome
+  druid", not the misheard "gnomon").
 - **Extraction reconciliation** — the rosters are given to the digest extraction so
   entities resolve to existing names ("the scavenger" → *Old Marta*) instead of creating
   duplicates; entities not in the roster are marked `"known": false` in the digest.
@@ -90,17 +96,25 @@ Written next to each processed session (`<session>/session.session-digest.json`)
 
 Guarantees the importer can rely on:
 
+- `summary` is one short paragraph per scene, written from notes the model took on each
+  part of the transcript while reading it; `recap` is a shorter read-aloud version of it.
 - `session` is the campaign context's `session.name` when the digest was written, and
   `playedOn` the local date the session was recorded; each is absent when unknown.
 - Every item carried verbatim `evidence` that was verified to occur in the transcript
   (the grounding check); `discarded` lists what failed.
-- `quotes` are near-verbatim transcript lines.
+- `quotes` are near-verbatim transcript lines, with stutters and fillers ("uh") removed:
+  the model's picks of the most memorable, at most five. `otherQuotes` holds the rest of
+  the candidates, so the DM can choose differently.
+- `loot` lists each item once ("a healthy horse" and "horse" are one item), and a
+  `recipient` names a character, never a group like "the party".
 - `who` in `events` and `speaker` in `quotes` name in-game characters: a player character
   (by character name, never the player) or an NPC; never the DM. DM narration, rules talk
   and lines from unrecognised voices are not quotes, and the DM running the table is not
-  an event.
+  an event. A quote credited to a player character is checked against who the transcript
+  says spoke it, and rules talk ("make a deception check") is never a quote.
 - An open thread from the campaign context is never `resolved` by the listener, only
-  `advanced`: the DM closes quests in the campaign tool.
+  `advanced`: the DM closes quests in the campaign tool. A new thread that ends in the
+  same session is a scene, not a thread, and is listed under `discarded`.
 - An open thread from the campaign context comes back only when its evidence is about it,
   and a roster NPC or location only when the transcript names it; the rest are listed
   under `discarded`.
